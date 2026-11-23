@@ -92,17 +92,17 @@ function publicData_() {
 
   const validTimes = slotLabels_();
   const performances = rows_(PERFORMANCES)
-    .filter(function (r) { return validTimes.indexOf(String(r[0]).trim()) >= 0; })
+    .filter(function (r) { return validTimes.indexOf(slotKey_(r[0])) >= 0; })
     .map(function (r) {
       // r[3] is the phone number: deliberately not included.
-      return { slot: String(r[0]).trim(), name: String(r[1]), piece: String(r[2]) };
+      return { slot: slotKey_(r[0]), name: String(r[1]), piece: String(r[2]) };
     });
   const validHours = hourLabels_();
   const ushers = rows_(USHERS)
-    .filter(function (r) { return validHours.indexOf(String(r[0]).trim()) >= 0; })
+    .filter(function (r) { return validHours.indexOf(slotKey_(r[0])) >= 0; })
     .map(function (r) {
       // r[2] is the phone number: deliberately not included.
-      return { slot: String(r[0]).trim(), name: String(r[1]) };
+      return { slot: slotKey_(r[0]), name: String(r[1]) };
     });
   const creches = rows_(CRECHES).reduce(function (sum, r) {
     return sum + (Number(r[2]) || 0);
@@ -145,7 +145,7 @@ function addSlots_(b, kind) {
   const fields = { name: clean_(b.name, 80), piece: clean_(b.piece, 120), phone: phone_(b.phone), stamp: now_() };
   if (!fields.name || !fields.phone) return fail_('invalid');
 
-  const booked = rows_(kind.sheet).map(function (r) { return String(r[0]).trim(); });
+  const booked = rows_(kind.sheet).map(function (r) { return slotKey_(r[0]); });
   const taken = slots.filter(function (s) {
     return booked.filter(function (b) { return b === s; }).length >= kind.capacity;
   });
@@ -178,11 +178,27 @@ function addDecorations_(b) {
 
 // ---------- Helpers ----------
 
+// Appends rows below the last one, applying the tab's column formats first so Sheets can't reinterpret the text
+// (for example turning "12:10 PM" into a time value).
 function saveRows_(sheetName, rows) {
   const sh = sheet_(sheetName);
-  rows.forEach(function (row) { sh.appendRow(row); });
+  const formats = SHEETS[sheetName].formats;
+  const range = sh.getRange(sh.getLastRow() + 1, 1, rows.length, formats.length);
+  range.setNumberFormats(rows.map(function () { return formats; }));
+  range.setValues(rows);
   SpreadsheetApp.flush();
   CacheService.getScriptCache().remove(CACHE_KEY);
+}
+
+// The slot label in a Time/Hour cell. If Sheets ever turned "12:10 PM" into a time value (the cell wasn't plain
+// text), read it back as the same label so the slot still shows on the page and still counts as taken.
+function slotKey_(value) {
+  if (value instanceof Date) {
+    // +30s absorbs the fraction-of-a-day rounding in time cells (12:10 can come back as 12:09:59.9).
+    const rounded = new Date(value.getTime() + 30000);
+    return Utilities.formatDate(rounded, SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'h:mm a');
+  }
+  return String(value).trim();
 }
 
 function slotLabels_() {
